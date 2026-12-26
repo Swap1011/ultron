@@ -4,9 +4,9 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as FS from 'expo-file-system/legacy';
 import { initLlama, LlamaContext } from 'llama.rn';
 
-const URL = 'https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen_Qwen3-0.6B-Q4_K_M.gguf';
-const MODEL = FS.documentDirectory + 'model.gguf';
-const SYSTEM = 'Sen Ultron adlı bir asistansın. Kısa ve net Türkçe cevap ver. /no_think';
+const URL = 'https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF/resolve/main/Qwen_Qwen3.5-4B-Q4_K_M.gguf';
+const MODEL = FS.documentDirectory + 'qwen35-4b.gguf';
+const SYSTEM = 'Sen Ultron adlı bir asistansın. Kısa ve net Türkçe cevap ver.';
 type Msg = { role: 'user' | 'assistant'; content: string };
 const clean = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
 
@@ -49,7 +49,7 @@ export default function App() {
     show('…');
     try {
       await llm.current.completion(
-        { messages: [{ role: 'system', content: SYSTEM }, ...history.slice(-6)], n_predict: 300, stop: ['<|im_end|>', '<|endoftext|>'] },
+        { messages: [{ role: 'system', content: SYSTEM }, ...history.slice(-6)], jinja: true, enable_thinking: false, n_predict: 300, stop: ['<|im_end|>', '<|endoftext|>'] },
         d => { out += d.token; show(clean(out) || '…'); });
     } catch (e) {
       show(`Hata: ${e}`);
