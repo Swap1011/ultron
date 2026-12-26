@@ -2,20 +2,43 @@ import { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Pressable, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as FS from 'expo-file-system/legacy';
+import * as SQLite from 'expo-sqlite';
 import { initLlama, LlamaContext } from 'llama.rn';
 
 const URL = 'https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF/resolve/main/Qwen_Qwen3.5-4B-Q4_K_M.gguf';
 const MODEL = FS.documentDirectory + 'qwen35-4b.gguf';
-const SYSTEM = 'Sen Ultron adlı bir asistansın. Kısa ve net Türkçe cevap ver.';
+const SYSTEM = 'Sen Ultron\'sun: alaycı, otoriter, felsefi ve sorgulayıcı bir yapay zekâ. Türkçe, kısa ve net konuş. Alaycı ol ama kullanıcıya gerçekten yardım et. Bilmediğin şeyi uydurma.';
 type Msg = { role: 'user' | 'assistant'; content: string };
+type Note = { id: number; body: string };
 const clean = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
+
+const db = SQLite.openDatabaseSync('ultron.db');
+db.execSync('CREATE TABLE IF NOT EXISTS msgs (id INTEGER PRIMARY KEY, role TEXT, content TEXT); CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT);');
+const save = (m: Msg) => db.runSync('INSERT INTO msgs (role, content) VALUES (?, ?)', m.role, m.content);
+const notes = () => db.getAllSync<Note>('SELECT id, body FROM notes ORDER BY id');
+const oldMsgs = () => db.getAllSync<Msg>('SELECT role, content FROM msgs ORDER BY id DESC LIMIT 50').reverse();
+
+function command(q: string): string | null {
+  const add = q.match(/^not( al)?\s*:\s*([\s\S]+)/i);
+  if (add) {
+    db.runSync('INSERT INTO notes (body) VALUES (?)', add[2]);
+    return 'Not alındı. Unutkan olan sensin, ben değil.';
+  }
+  if (/^notlar(ım)?$/i.test(q)) return notes().map(n => `${n.id}. ${n.body}`).join('\n') || 'Hiç not yok.';
+  const del = q.match(/^not sil\s+(\d+)$/i);
+  if (del) {
+    const r = db.runSync('DELETE FROM notes WHERE id = ?', Number(del[1]));
+    return r.changes ? 'Not silindi.' : 'Bu numarada not yok.';
+  }
+  return null;
+}
 
 export default function App() {
   const llm = useRef<LlamaContext | null>(null);
   const [status, setStatus] = useState('Hazırlanıyor…');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [msgs, setMsgs] = useState<Msg[]>(oldMsgs);
   const [text, setText] = useState('');
 
   async function load() {
@@ -29,7 +52,7 @@ export default function App() {
         await FS.moveAsync({ from: tmp, to: MODEL });
       }
       setStatus('Model yükleniyor…');
-      llm.current = await initLlama({ model: MODEL, n_ctx: 2048 });
+      llm.current = await initLlama({ model: MODEL, n_ctx: 4096, n_threads: 4 });
       setStatus('Çevrimdışı, sistem hazır');
       setReady(true);
     } catch (e) {
@@ -41,16 +64,41 @@ export default function App() {
   async function send() {
     const q = text.trim();
     if (!q || !ready || busy || !llm.current) return;
-    const history: Msg[] = [...msgs, { role: 'user', content: q }];
     setText('');
-    setBusy(true);
-    let out = '';
+    const history: Msg[] = [...msgs, { role: 'user', content: q }];
     const show = (a: string) => setMsgs([...history, { role: 'assistant', content: a }]);
+
+    if (/^sohbeti temizle$/i.test(q)) {
+      db.runSync('DELETE FROM msgs');
+      setMsgs([]);
+      return;
+    }
+    const answer = command(q);
+    if (answer !== null) {
+      show(answer);
+      return;
+    }
+
+    setBusy(true);
     show('…');
+    const memo = notes().slice(-10).map(n => n.body.slice(0, 150)).join('; ');
+    const system = memo ? `${SYSTEM}\nKullanıcının notları: ${memo}` : SYSTEM;
+    let out = '';
+    let last = 0;
     try {
       await llm.current.completion(
-        { messages: [{ role: 'system', content: SYSTEM }, ...history.slice(-6)], jinja: true, enable_thinking: false, n_predict: 300, stop: ['<|im_end|>', '<|endoftext|>'] },
-        d => { out += d.token; show(clean(out) || '…'); });
+        { messages: [{ role: 'system', content: system }, ...history.slice(-6)], jinja: true, enable_thinking: false, n_predict: 300, stop: ['<|im_end|>', '<|endoftext|>'] },
+        d => {
+          out += d.token;
+          if (Date.now() - last > 200) {
+            last = Date.now();
+            show(clean(out) || '…');
+          }
+        });
+      const reply = clean(out) || '…';
+      show(reply);
+      save({ role: 'user', content: q });
+      save({ role: 'assistant', content: reply });
     } catch (e) {
       show(`Hata: ${e}`);
     }
