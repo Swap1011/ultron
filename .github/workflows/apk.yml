@@ -15,7 +15,7 @@ jobs:
       - run: |
           cp App.tsx app/App.tsx
           cd app
-          npx expo install expo-file-system react-native-safe-area-context
+          npx expo install expo-file-system react-native-safe-area-context expo-sqlite
           npm install llama.rn@0.13.0
           node -e 'const f=require("./app.json");f.expo.name="Ultron";f.expo.android={...f.expo.android,package:"com.example.ultron"};f.expo.plugins=[...(f.expo.plugins||[]),"llama.rn"];require("fs").writeFileSync("app.json",JSON.stringify(f))'
           npx expo prebuild -p android
